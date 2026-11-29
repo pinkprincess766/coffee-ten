@@ -156,6 +156,15 @@ class SchemaTests(unittest.TestCase):
                 with self.subTest(text=text), self.assertRaisesRegex(ValueError, str(path)):
                     schema.validate_file(path)
 
+    def test_invalid_utf8_names_the_file_and_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input.jsonl"
+            path.write_bytes(json.dumps(self.row).encode() + b"\n" + b'{"x":"\xff"}\n')
+            with self.assertRaises(ValueError) as caught:
+                schema.validate_file(path)
+            self.assertTrue(str(caught.exception).startswith(f"{path}:2: "), caught.exception)
+            self.assertIn("utf-8", str(caught.exception))
+
     def test_jsonl_uses_lf_boundaries_not_unicode_string_characters(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "unicode.jsonl"
