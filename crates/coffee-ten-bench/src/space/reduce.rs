@@ -68,7 +68,9 @@ pub fn reduce_command(args: impl Iterator<Item = String>) -> Result<String, Benc
     let mut args = args;
     let (mut dims, mut axis, mut op, mut config) = (None, None, ReduceOp::Sum, SpaceConfig::V1);
     while let Some(flag) = args.next() {
-        let value = args.next().ok_or_else(|| usage("argument needs a value"))?;
+        let value = args
+            .next()
+            .ok_or_else(|| usage(&format!("{flag} needs a value")))?;
         match flag.as_str() {
             "--shape" => {
                 dims = Some(
@@ -76,25 +78,31 @@ pub fn reduce_command(args: impl Iterator<Item = String>) -> Result<String, Benc
                         .split(',')
                         .map(str::parse::<usize>)
                         .collect::<Result<Vec<_>, _>>()
-                        .map_err(|_| usage("invalid shape"))?,
+                        .map_err(|_| {
+                            usage(&format!(
+                                "--shape needs comma-separated non-negative integers, got {value:?}"
+                            ))
+                        })?,
                 )
             }
             "--axis" => {
-                axis = Some(
-                    value
-                        .parse::<usize>()
-                        .map_err(|_| usage("axis must be a non-negative integer"))?,
-                )
+                axis = Some(value.parse::<usize>().map_err(|_| {
+                    usage(&format!(
+                        "--axis needs a non-negative integer, got {value:?}"
+                    ))
+                })?)
             }
             "--op" => {
                 op = match value.as_str() {
                     "sum" => ReduceOp::Sum,
                     "max" => ReduceOp::Max,
-                    _ => return Err(usage("op must be sum or max")),
+                    _ => return Err(usage(&format!("--op must be sum or max, got {value:?}"))),
                 }
             }
-            "--space" => config = SpaceConfig::from_arg(&value)?,
-            _ => return Err(usage("unknown argument")),
+            "--space" => {
+                config = SpaceConfig::from_arg(&value).map_err(|e| usage(&e.to_string()))?
+            }
+            _ => return Err(usage(&format!("unknown argument {flag}"))),
         }
     }
     let dims = dims.ok_or_else(|| usage("--shape is required"))?;
@@ -189,6 +197,36 @@ mod tests {
             vec!["--shape", "2,3", "--axis", "0", "--op", "mean"],
         ] {
             assert!(reduce_command(args.into_iter().map(str::to_string)).is_err());
+        }
+    }
+    #[test]
+    fn cli_errors_name_the_flag_and_the_value() {
+        for (args, expected) in [
+            (vec!["--shape"], "--shape needs a value"),
+            (
+                vec!["--shape", "2,x", "--axis", "0"],
+                "--shape needs comma-separated",
+            ),
+            (
+                vec!["--shape", "2,3", "--axis", "-1"],
+                "--axis needs a non-negative integer, got \"-1\"",
+            ),
+            (
+                vec!["--shape", "2,3", "--axis", "0", "--op", "mean"],
+                "--op must be sum or max, got \"mean\"",
+            ),
+            (vec!["--bogus", "1"], "unknown argument --bogus"),
+            (
+                vec!["--shape", "2,3", "--axis", "0", "--space", "v3"],
+                "--space must be v1 or v2, got \"v3\"",
+            ),
+        ] {
+            let Err(BenchError::Usage(msg)) = reduce_command(args.iter().map(|a| a.to_string()))
+            else {
+                panic!("{args:?}: expected a usage error");
+            };
+            assert!(msg.starts_with(expected), "{args:?}: {msg}");
+            assert!(msg.contains("space reduce --shape"), "{args:?}: {msg}");
         }
     }
 }
