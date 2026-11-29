@@ -310,9 +310,14 @@ pub fn parse_space_config_args<I: IntoIterator<Item = String>>(
     let mut args = args.into_iter();
     let mut space = SpaceConfig::V1;
     while let Some(flag) = args.next() {
-        let value = args
-            .next()
-            .ok_or_else(|| usage(format!("{flag} needs a value")))?;
+        let Some(value) = args.next() else {
+            // A trailing typo is an unknown argument, not a known flag missing its value.
+            return Err(usage(if flag == "--n" || flag == "--space" {
+                format!("{flag} needs a value")
+            } else {
+                format!("unknown argument {flag}, expected --n or --space")
+            }));
+        };
         if flag == "--space" {
             space = SpaceConfig::from_arg(&value).map_err(|e| usage(e.to_string()))?;
         } else {

@@ -42,6 +42,14 @@ fn bad_arguments_name_the_accepted_values_and_print_the_usage() {
             &["--n", "4", "--spaec", "v2"],
             "unknown argument --spaec, expected --n or --space",
         ),
+        (
+            &["--n", "4", "--verbose"],
+            "unknown argument --verbose, expected --n or --space",
+        ),
+        (
+            &["--space", "v2", "--spaec"],
+            "unknown argument --spaec, expected --n or --space",
+        ),
     ] {
         let out = run(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
