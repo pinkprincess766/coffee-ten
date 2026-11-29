@@ -705,7 +705,7 @@ pub fn parse_search_args<I: IntoIterator<Item = String>>(
             "--model-top" => model_top = Some(parse_number::<usize>(&flag, &value)?),
             "--from" => from = Some(PathBuf::from(value)),
             "--replay" => replay = Some(PathBuf::from(value)),
-            "--space" => space = SpaceConfig::from_arg(&value)?,
+            "--space" => space = SpaceConfig::from_arg(&value).map_err(|e| usage(e.to_string()))?,
             _ => return Err(usage(format!("unknown argument {flag}"))),
         }
     }
