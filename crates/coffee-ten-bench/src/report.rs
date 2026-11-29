@@ -597,7 +597,14 @@ pub fn command(args: impl IntoIterator<Item = String>) -> Result<String, BenchEr
     let mut bootstrap = BootstrapConfig::default();
     let mut paired = false;
     while let Some(flag) = args.next() {
-        if flag == "--paired" && comparing {
+        if flag == "--paired" {
+            if !comparing {
+                // Without this, `--paired` took the next argument as its value or reported
+                // that it needs one.
+                return Err(error(format!(
+                    "--paired is only for report --compare\n{USAGE}"
+                )));
+            }
             paired = true;
             continue;
         }

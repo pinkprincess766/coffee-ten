@@ -53,3 +53,25 @@ fn valid_values_and_other_errors_are_unchanged() {
             .starts_with("report: unknown argument --top\n")
     );
 }
+
+#[test]
+fn paired_without_compare_says_it_belongs_to_compare() {
+    for args in [
+        &[PATH, "--paired"][..],
+        &[PATH, "--paired", "--top", "3"],
+        &[PATH, "--top", "3", "--paired"],
+    ] {
+        let err = error(args);
+        assert!(
+            err.starts_with("report: --paired is only for report --compare\n"),
+            "{args:?}: {err}"
+        );
+        assert!(err.ends_with(report::USAGE), "{err}");
+    }
+    assert!(
+        report::command(
+            ["--compare", PATH, PATH, "--paired", "--resamples", "3"].map(str::to_string)
+        )
+        .is_ok()
+    );
+}
