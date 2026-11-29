@@ -99,7 +99,9 @@ pub fn reduce_command(args: impl Iterator<Item = String>) -> Result<String, Benc
                     _ => return Err(usage(&format!("--op must be sum or max, got {value:?}"))),
                 }
             }
-            "--space" => config = SpaceConfig::from_arg(&value)?,
+            "--space" => {
+                config = SpaceConfig::from_arg(&value).map_err(|e| usage(&e.to_string()))?
+            }
             _ => return Err(usage(&format!("unknown argument {flag}"))),
         }
     }
@@ -214,6 +216,10 @@ mod tests {
                 "--op must be sum or max, got \"mean\"",
             ),
             (vec!["--bogus", "1"], "unknown argument --bogus"),
+            (
+                vec!["--shape", "2,3", "--axis", "0", "--space", "v3"],
+                "--space must be v1 or v2, got \"v3\"",
+            ),
         ] {
             let Err(BenchError::Usage(msg)) = reduce_command(args.iter().map(|a| a.to_string()))
             else {
