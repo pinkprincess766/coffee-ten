@@ -34,6 +34,14 @@ fn every_subcommand_answers_help_with_its_usage() {
             &["model", "compare"][..],
             "usage: coffee-ten-bench model --n <N>",
         ),
+        (
+            &["curve"][..],
+            "usage: coffee-ten-bench curve --n <N> --budget <M> --replay",
+        ),
+        (
+            &["curve", "--n", "4"][..],
+            "usage: coffee-ten-bench curve --n <N> --budget <M> --replay",
+        ),
     ] {
         for help in ["--help", "-h"] {
             let mut full = args.to_vec();
@@ -47,6 +55,8 @@ fn every_subcommand_answers_help_with_its_usage() {
     }
     let top = String::from_utf8(run(&["--help"]).stdout).unwrap();
     assert!(top.contains("subcommands: report, search, space, model, curve"));
+    let curve = String::from_utf8(run(&["curve", "--help"]).stdout).unwrap();
+    assert!(curve.contains("compiles and measures nothing"), "{curve}");
     let space = String::from_utf8(run(&["space", "--help"]).stdout).unwrap();
     assert!(space.contains("coffee-ten-bench space reduce --shape"));
 }
