@@ -171,10 +171,12 @@ def unique_object(pairs):
 
 def validate_file(path):
     count = 0
-    # JSONL records are delimited by LF, not Unicode separators inside JSON strings.
-    with Path(path).open(encoding="utf-8", newline="\n") as source:
-        for index, line in enumerate(source, 1):
+    # JSONL records are delimited by LF, not Unicode separators inside JSON strings. Lines are
+    # decoded one by one so that invalid UTF-8 is reported with its file and line.
+    with Path(path).open("rb") as source:
+        for index, raw in enumerate(source, 1):
             try:
+                line = raw.decode("utf-8")
                 require(bool(line.strip()), "empty JSONL line")
                 value = json.loads(line, object_pairs_hook=unique_object,
                                    parse_constant=lambda token: (_ for _ in ()).throw(ValueError(f"non-JSON number {token}")))
