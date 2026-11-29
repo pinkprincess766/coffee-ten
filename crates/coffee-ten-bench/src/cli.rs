@@ -65,9 +65,9 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Config, Ben
             quick = true;
             continue;
         }
-        let value = args
-            .next()
-            .ok_or_else(|| usage(format!("{flag} needs a value")))?;
+        let Some(value) = args.next() else {
+            return Err(usage(missing_value(&flag, VALUE_FLAGS)));
+        };
         match flag.as_str() {
             "--kernel" => kernel = Some(parse_kernel(&value)?),
             "--n" => n = Some(parse_number::<usize>(&flag, &value)?),
@@ -112,6 +112,27 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Config, Ben
         quick,
         log,
     })
+}
+
+/// Flags that take a value; a missing value after any other flag is an unknown argument.
+const VALUE_FLAGS: &[&str] = &[
+    "--kernel",
+    "--n",
+    "--variant",
+    "--samples",
+    "--min-sample-ms",
+    "--seed",
+    "--log",
+];
+
+/// The error for a flag at the end of the command line: `--n needs a value` for a known flag,
+/// `unknown argument --bogus` otherwise, so a typo is not reported as a missing value.
+pub(crate) fn missing_value(flag: &str, value_flags: &[&str]) -> String {
+    if value_flags.contains(&flag) {
+        format!("{flag} needs a value")
+    } else {
+        format!("unknown argument {flag}")
+    }
 }
 
 fn usage(msg: String) -> BenchError {
@@ -263,5 +284,28 @@ mod tests {
             .is_err()
         );
         assert!(parse(&["--kernel", "matmul", "--n", "8", "--variant"]).is_err());
+    }
+
+    #[test]
+    fn a_trailing_flag_is_missing_a_value_only_if_it_takes_one() {
+        let message = |args: &[&str]| match parse(args) {
+            Err(BenchError::Usage(msg)) => msg,
+            other => panic!("{args:?}: expected a usage error, got {other:?}"),
+        };
+        for flag in VALUE_FLAGS {
+            let msg = message(&[flag]);
+            assert!(msg.starts_with(&format!("{flag} needs a value\n")), "{msg}");
+            assert!(USAGE.contains(flag), "{flag} is not in USAGE");
+        }
+        let msg = message(&[
+            "--kernel",
+            "matmul",
+            "--n",
+            "8",
+            "--variant",
+            "",
+            "--verbose",
+        ]);
+        assert!(msg.starts_with("unknown argument --verbose\n"), "{msg}");
     }
 }
