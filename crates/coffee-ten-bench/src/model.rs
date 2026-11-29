@@ -1368,6 +1368,9 @@ fn read_results(flag: &str, path: &str) -> Result<String, BenchError> {
     Ok(text)
 }
 
+/// Flags of `model` that take a value (all of them do).
+const MODEL_VALUE_FLAGS: &[&str] = &["--n", "--from", "--peak", "--mem-gbs", "--l2-gbs"];
+
 /// Parses the arguments after `model`.
 pub fn parse_model_args<I: IntoIterator<Item = String>>(
     args: I,
@@ -1378,9 +1381,9 @@ pub fn parse_model_args<I: IntoIterator<Item = String>>(
     let mut n = None;
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
-        let value = args
-            .next()
-            .ok_or_else(|| usage(format!("{flag} needs a value")))?;
+        let Some(value) = args.next() else {
+            return Err(usage(crate::cli::missing_value(&flag, MODEL_VALUE_FLAGS)));
+        };
         let speed = || match value.parse::<f64>() {
             Ok(v) if v.is_finite() && v > 0.0 => Ok(v),
             _ => Err(usage(format!(

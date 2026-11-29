@@ -650,6 +650,20 @@ fn parse_number<T: FromStr>(flag: &str, text: &str) -> Result<T, BenchError> {
     })
 }
 
+/// Flags of `search` that take a value.
+const SEARCH_VALUE_FLAGS: &[&str] = &[
+    "--n",
+    "--budget",
+    "--seed",
+    "--samples",
+    "--min-sample-ms",
+    "--log",
+    "--model-top",
+    "--from",
+    "--replay",
+    "--space",
+];
+
 /// Parses the arguments after `search`. `--quick` replaces the samples and minimum sample
 /// time with the quick values.
 pub fn parse_search_args<I: IntoIterator<Item = String>>(
@@ -678,9 +692,9 @@ pub fn parse_search_args<I: IntoIterator<Item = String>>(
             local = true;
             continue;
         }
-        let value = args
-            .next()
-            .ok_or_else(|| usage(format!("{flag} needs a value")))?;
+        let Some(value) = args.next() else {
+            return Err(usage(crate::cli::missing_value(&flag, SEARCH_VALUE_FLAGS)));
+        };
         match flag.as_str() {
             "--n" => n = Some(parse_number::<usize>(&flag, &value)?),
             "--budget" => budget = Some(parse_number::<usize>(&flag, &value)?),
@@ -909,6 +923,17 @@ mod tests {
         assert!(parse(&["--n", "x", "--budget", "3"]).is_err());
         assert!(parse(&["--n", "16", "--budget", "3", "--bogus", "1"]).is_err());
         assert!(parse(&["--n", "16", "--budget"]).is_err());
+        for flag in SEARCH_VALUE_FLAGS {
+            let Err(BenchError::Usage(msg)) = parse(&[flag]) else {
+                panic!("{flag}: expected a usage error");
+            };
+            assert!(msg.starts_with(&format!("{flag} needs a value\n")), "{msg}");
+            assert!(SEARCH_USAGE.contains(flag), "{flag} is not in SEARCH_USAGE");
+        }
+        let Err(BenchError::Usage(msg)) = parse(&["--n", "16", "--budget", "3", "--bogus"]) else {
+            panic!("expected a usage error");
+        };
+        assert!(msg.starts_with("unknown argument --bogus\n"), "{msg}");
     }
 
     #[test]

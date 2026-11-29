@@ -161,3 +161,19 @@ fn peak_kind_is_a_number_on_model_and_a_path_on_compare() {
             .success()
     );
 }
+
+#[test]
+fn a_trailing_flag_is_missing_a_value_only_if_it_takes_one() {
+    for flag in ["--n", "--from", "--peak", "--mem-gbs", "--l2-gbs"] {
+        assert_error(
+            &[flag],
+            2,
+            &format!("error: {flag} needs a value\n{USAGE}\n"),
+        );
+    }
+    assert_error(
+        &["--n", "8", "--verbose"],
+        2,
+        &format!("error: unknown argument --verbose\n{USAGE}\n"),
+    );
+}
