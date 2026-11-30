@@ -80,7 +80,8 @@
   Сделано ([#242](https://github.com/pinkprincess766/coffee-ten/pull/242)): `--help` и README это различают; ошибка на неверном виде значения
   называет ожидаемое (число GFLOP/s или путь к peak-файлу). Входы и коды возврата те же.
 - `curve` не может выполнить «каждая команда из README запускается» вне Мака: replay требует
-  точного ключа машины/тулчейна/исходников (#236).
+  точного ключа машины/тулчейна/исходников (#236). Открыто (это протокол), но ошибка теперь
+  называет недостающие поля ключа: `unknown CPU/platform/compiler identity: machine, cpu, os`.
 - `rounds[].gflops` = `null`: `report`/`replay` отклоняют (`expected finite number`, #235).
   Сделано ([#240](https://github.com/pinkprincess766/coffee-ten/pull/240)): README и схема
   требуют конечное положительное число; добавлен явный тест отказа `report` и `replay`

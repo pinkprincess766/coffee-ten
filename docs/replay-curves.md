@@ -8,7 +8,9 @@ cargo run --release -p coffee-ten-bench -- curve \
 
 Use the table's sampling settings and `--space v2` when appropriate. N3 validates the
 complete table and exact N2 key before output: current machine/toolchain/source/profile
-must match. This command performs no kernel compilation or measurements, and never
+must match. A machine that cannot report its identity (no `sysctl`/`sw_vers` off macOS)
+stops first, naming the missing key fields, e.g.
+`replay: unknown CPU/platform/compiler identity: machine, cpu, os`. This command performs no kernel compilation or measurements, and never
 writes a log. A quick table requires `--quick`; it remains smoke data, identified in
 the full protocol carried by each CSV row. `--log`, live search modes and `--seed` are
 rejected; `--seeds` supplies the policy seeds (default `1`). Input generation seed stays

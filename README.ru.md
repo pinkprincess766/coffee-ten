@@ -370,7 +370,8 @@ cargo run --release -p coffee-ten-bench -- curve --n 256 --budget 1000 \
 тулчейн). Команда выше — та, что записана для таблицы N20 в
 [docs/n20-mac.md](docs/n20-mac.md); она работает только со сборкой коммита, снявшего таблицу, на
 той же машине, а в другом окружении завершается ошибкой, например
-`replay: unknown CPU/platform/compiler identity`.
+`replay: unknown CPU/platform/compiler identity: machine, cpu, os` (на Linux, где
+`sysctl` и `sw_vers` ничего не дают; список называет поля ключа, которых у машины нет).
 
 ## Приложение B. Основания
 

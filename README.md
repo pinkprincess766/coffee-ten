@@ -356,7 +356,8 @@ cargo run --release -p coffee-ten-bench -- curve --n 256 --budget 1000 \
 needs the exact source/profile/machine/toolchain key of the table. The command above is the
 one [docs/n20-mac.md](docs/n20-mac.md) records for the N20 table; it works only with a build
 of the acquisition commit on that machine, and elsewhere stops with an error such as
-`replay: unknown CPU/platform/compiler identity`.
+`replay: unknown CPU/platform/compiler identity: machine, cpu, os` (on Linux, where
+`sysctl` and `sw_vers` give nothing; the list names the key fields this machine lacks).
 
 ## Appendix B. Basis
 
