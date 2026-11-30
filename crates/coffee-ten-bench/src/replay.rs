@@ -108,6 +108,22 @@ fn key_mismatch(found: &Value, expected: &Value) -> String {
     }
 }
 
+/// Protocol key names of the identity fields this machine could not report (for example
+/// `sysctl` or `sw_vers` is missing off macOS), so the replay error says what is missing.
+fn unknown_identity(metadata: &Metadata) -> Vec<&'static str> {
+    [
+        ("machine", &metadata.hw_model),
+        ("cpu", &metadata.cpu_brand),
+        ("os", &metadata.os_version),
+        ("clang", &metadata.clang),
+        ("flags", &metadata.flags),
+    ]
+    .into_iter()
+    .filter(|(_, value)| value.is_empty() || *value == UNKNOWN)
+    .map(|(name, _)| name)
+    .collect()
+}
+
 /// Validates the entire table before selecting any candidates. Does not compile or run C.
 pub fn from_table(
     config: &SearchConfig,
@@ -120,16 +136,12 @@ pub fn from_table(
     if config.samples == 0 || config.budget == 0 || !(1..=crate::cli::MAX_N).contains(&config.n) {
         return Err(err("invalid search dimensions or budget"));
     }
-    for identity in [
-        &metadata.cpu_brand,
-        &metadata.hw_model,
-        &metadata.os_version,
-        &metadata.clang,
-        &metadata.flags,
-    ] {
-        if identity.is_empty() || identity == UNKNOWN {
-            return Err(err("unknown CPU/platform/compiler identity"));
-        }
+    let unknown = unknown_identity(metadata);
+    if !unknown.is_empty() {
+        return Err(err(format!(
+            "unknown CPU/platform/compiler identity: {}",
+            unknown.join(", ")
+        )));
     }
     let space = matmul_space_for(config.n, config.n, config.n, config.space);
     let classes: HashMap<&str, OrderClass> = space
@@ -645,6 +657,30 @@ mod tests {
             }
             assert!(from_table(&config, &metadata(), text).is_err());
         }
+    }
+    #[test]
+    fn unknown_identity_error_names_the_missing_fields() {
+        // What a Linux machine reports: no sysctl or sw_vers, clang present.
+        let mut linux = metadata();
+        linux.hw_model = UNKNOWN.into();
+        linux.cpu_brand = UNKNOWN.into();
+        linux.os_version = UNKNOWN.into();
+        let error = from_table(&config(), &linux, "").err().unwrap().to_string();
+        assert_eq!(
+            error,
+            "replay: unknown CPU/platform/compiler identity: machine, cpu, os"
+        );
+        let mut no_clang = metadata();
+        no_clang.clang = String::new();
+        let error = from_table(&config(), &no_clang, "")
+            .err()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            error,
+            "replay: unknown CPU/platform/compiler identity: clang"
+        );
+        assert!(unknown_identity(&metadata()).is_empty());
     }
     #[test]
     fn file_replay_writes_curves_and_refuses_input_aliases() {
