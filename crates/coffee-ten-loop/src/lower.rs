@@ -6,10 +6,14 @@ use coffee_ten_ir::{Graph, Node, NodeId, Op, ReduceOp};
 
 use crate::{Access, AffineExpr, BinaryOp, Buffer, Expr, Kernel, Loop, LoopNest, Store, UnaryOp};
 
-/// Largest expression tree `lower_elementwise` builds. Shared graph nodes are repeated in
-/// the tree, so a DAG can blow up exponentially (`x = x + x`, k times, gives 2^(k+1) - 1
-/// nodes); the limit also bounds the recursion depth of everything that walks the tree.
-/// Real elementwise chains have tens of nodes.
+/// Largest expression tree of one loop nest. Shared graph nodes are repeated in the tree,
+/// so a DAG can blow up exponentially (`x = x + x`, k times, gives 2^(k+1) - 1 nodes); the
+/// limit also bounds the recursion depth of everything that walks the tree. Real
+/// elementwise chains have tens of nodes.
+///
+/// `lower_elementwise` builds one nest and refuses such a DAG. `lower` instead gives the
+/// shared nodes of a too-large tree their own temporaries (see `shared_to_materialize`), so
+/// the limit applies to each nest after that; a tree that fits is lowered as before.
 pub const MAX_EXPR_NODES: usize = 1000;
 
 /// Lowers the elementwise graph ending at `output` into a kernel with one loop nest.
@@ -58,6 +62,15 @@ pub fn lower_elementwise(graph: &Graph, output: NodeId, name: &str) -> Result<Ke
 /// A reduction over one axis of `x` writes a temporary of the same rank with that axis
 /// set to 1, or `out` if it is the output. See `reduce_nests` for its nests; they follow
 /// the interpreter's order too, so the results agree bit for bit.
+///
+/// Common subexpressions: if the expression tree of an elementwise nest (an operand nest or
+/// the final one) would have more than `MAX_EXPR_NODES` nodes, every graph node it uses more
+/// than once (other than inputs, constants and nodes that already have a buffer) is
+/// materialized too, in node order, right before that nest: `y = x + x; y + y` stores `y`
+/// once and reads it twice. Each node is still one f32 operation on the same operands, so
+/// with `-ffp-contract=off` the results are unchanged bit for bit; only kernels whose tree
+/// exceeds the limit get these temporaries, so every kernel that lowered before is lowered
+/// to the same loop IR and C.
 pub fn lower(graph: &Graph, output: NodeId, name: &str) -> Result<Kernel, LowerError> {
     let out_dims = node(graph, output)?.shape.dims().to_vec();
     if out_dims.contains(&0) {
@@ -79,7 +92,8 @@ pub fn lower(graph: &Graph, output: NodeId, name: &str) -> Result<Kernel, LowerE
     operands.dedup();
 
     let output_is_stage = matches!(node(graph, output)?.op, Op::MatMul(..) | Op::Reduce { .. });
-    let temp_count = operands.len() + stages.len() - usize::from(output_is_stage);
+    let shared_count = count_shared_temps(graph, output, &stages, output_is_stage)?;
+    let temp_count = operands.len() + stages.len() - usize::from(output_is_stage) + shared_count;
     let mut loop_rank = if output_is_stage { 0 } else { out_dims.len() };
     for &operand in &operands {
         loop_rank = loop_rank.max(node_dims(graph, operand)?.len());
@@ -120,6 +134,14 @@ pub fn lower(graph: &Graph, output: NodeId, name: &str) -> Result<Kernel, LowerE
             if buffer_of[operand.index()].is_some() {
                 continue;
             }
+            materialize_shared(
+                graph,
+                operand,
+                &mut buffers,
+                &mut buffer_of,
+                input_count,
+                &mut nests,
+            )?;
             let temp = push_temp(graph, &mut buffers, input_count, operand)?;
             nests.push(checked_elementwise_nest(graph, operand, &buffer_of, temp)?);
             buffer_of[operand.index()] = Some(temp);
@@ -150,6 +172,14 @@ pub fn lower(graph: &Graph, output: NodeId, name: &str) -> Result<Kernel, LowerE
         }
     }
     if !output_is_stage {
+        materialize_shared(
+            graph,
+            output,
+            &mut buffers,
+            &mut buffer_of,
+            input_count,
+            &mut nests,
+        )?;
         nests.push(checked_elementwise_nest(
             graph, output, &buffer_of, out_buffer,
         )?);
@@ -158,7 +188,11 @@ pub fn lower(graph: &Graph, output: NodeId, name: &str) -> Result<Kernel, LowerE
         name: "out".to_string(),
         shape: out_dims,
     });
-    debug_assert_eq!(buffers.len(), out_buffer + 1);
+    assert_eq!(
+        buffers.len(),
+        out_buffer + 1,
+        "invariant: count_shared_temps plans every temporary"
+    );
     Ok(Kernel {
         name: name.to_string(),
         buffers,
@@ -374,6 +408,113 @@ fn push_temp(
         shape: node_dims(graph, id)?.to_vec(),
     });
     Ok(buffers.len() - 1)
+}
+
+/// Graph nodes to materialize before the elementwise nest of `root`, in node order: none if
+/// the tree of `root` fits in `MAX_EXPR_NODES`; otherwise every node of the tree, other than
+/// `root`, that is used more than once in the DAG under `root` and is not a leaf (an input,
+/// a constant, a matmul, a reduce, or a node for which `has_buffer` holds).
+///
+/// The tree is cut at leaves, so after materializing these nodes in order (operands come
+/// before their users in node order), no node is shared within the nest of `root` or of any
+/// of them: each nest's tree has as many nodes as the distinct graph nodes it covers, and a
+/// genuinely large tree is still refused by the size check.
+fn shared_to_materialize(
+    graph: &Graph,
+    root: NodeId,
+    has_buffer: &dyn Fn(usize) -> bool,
+) -> Result<Vec<NodeId>, LowerError> {
+    node(graph, root)?;
+    if tree_size(graph, root, has_buffer) <= MAX_EXPR_NODES {
+        return Ok(Vec::new());
+    }
+    let nodes = graph.nodes();
+    let is_leaf = |index: usize| {
+        has_buffer(index)
+            || matches!(
+                nodes[index].op,
+                Op::Input { .. } | Op::Const(_) | Op::MatMul(..) | Op::Reduce { .. }
+            )
+    };
+    // Uses of each node by the expanded (non-leaf) nodes under `root`; operands have lower
+    // indices than their users, so one backward pass sees every user before its operands.
+    let mut uses = vec![0usize; root.index() + 1];
+    let mut ids = vec![None; root.index() + 1];
+    uses[root.index()] = 1;
+    for index in (0..=root.index()).rev() {
+        if uses[index] == 0 || (index != root.index() && is_leaf(index)) {
+            continue;
+        }
+        let operands: &[NodeId] = match &nodes[index].op {
+            Op::Unary(_, x) => std::slice::from_ref(x),
+            Op::Binary(_, a, b) => &[*a, *b],
+            Op::Input { .. } | Op::Const(_) | Op::MatMul(..) | Op::Reduce { .. } => &[],
+        };
+        for &operand in operands {
+            uses[operand.index()] += 1;
+            ids[operand.index()] = Some(operand);
+        }
+    }
+    Ok((0..root.index())
+        .filter(|&index| uses[index] > 1 && !is_leaf(index))
+        .map(|index| ids[index].expect("invariant: a used node has its id recorded"))
+        .collect())
+}
+
+/// Gives each node of `shared_to_materialize(root)` a temporary and its own nest, in order,
+/// appending to `buffers` and `nests`.
+fn materialize_shared(
+    graph: &Graph,
+    root: NodeId,
+    buffers: &mut Vec<Buffer>,
+    buffer_of: &mut [Option<usize>],
+    input_count: usize,
+    nests: &mut Vec<LoopNest>,
+) -> Result<(), LowerError> {
+    let shared = shared_to_materialize(graph, root, &|index| buffer_of[index].is_some())?;
+    for id in shared {
+        let temp = push_temp(graph, buffers, input_count, id)?;
+        nests.push(checked_elementwise_nest(graph, id, buffer_of, temp)?);
+        buffer_of[id.index()] = Some(temp);
+    }
+    Ok(())
+}
+
+/// How many temporaries `materialize_shared` will add in `lower`, replaying its order:
+/// matmul and reduce operands in stage order, then the output. Needed up front so that
+/// inputs named like those temporaries are a name clash.
+fn count_shared_temps(
+    graph: &Graph,
+    output: NodeId,
+    stages: &[Stage],
+    output_is_stage: bool,
+) -> Result<usize, LowerError> {
+    let mut has_buffer = vec![false; graph.nodes().len()];
+    for (index, node) in graph.nodes().iter().enumerate() {
+        has_buffer[index] = matches!(node.op, Op::Input { .. });
+    }
+    let mut count = 0;
+    let mut plan = |root: NodeId, has_buffer: &mut Vec<bool>| -> Result<(), LowerError> {
+        let shared = shared_to_materialize(graph, root, &|index| has_buffer[index])?;
+        count += shared.len();
+        for id in shared {
+            has_buffer[id.index()] = true;
+        }
+        has_buffer[root.index()] = true;
+        Ok(())
+    };
+    for stage in stages {
+        for &operand in stage.operands() {
+            if !has_buffer[operand.index()] {
+                plan(operand, &mut has_buffer)?;
+            }
+        }
+        has_buffer[stage.id().index()] = true;
+    }
+    if !output_is_stage {
+        plan(output, &mut has_buffer)?;
+    }
+    Ok(count)
 }
 
 /// `elementwise_nest` after the size check; a node that has a buffer counts as one leaf.
@@ -1678,5 +1819,168 @@ mod tests {
                 nodes: MAX_EXPR_NODES + 1
             })
         );
+    }
+
+    /// `x` (input named `input`, shape `[2]`) doubled `times` times: `y = y + y`.
+    fn doubling(input: &str, times: usize) -> (Graph, NodeId) {
+        let mut g = Graph::new();
+        let mut y = g.input(input, shape(&[2])).unwrap();
+        for _ in 0..times {
+            y = g.binary(coffee_ten_ir::BinaryOp::Add, y, y).unwrap();
+        }
+        (g, y)
+    }
+
+    #[test]
+    fn doubling_under_the_node_limit_has_no_temporaries() {
+        // 8 doublings: 511 tree nodes, lowered exactly as before (one nest, no temporaries).
+        let (g, y) = doubling("x", 8);
+        let kernel = lower(&g, y, "k").unwrap();
+        assert_eq!(kernel, lower_elementwise(&g, y, "k").unwrap());
+        assert_eq!(kernel.buffers.len(), 2);
+    }
+
+    #[test]
+    fn doubling_over_the_node_limit_materializes_shared_nodes() {
+        // 9 doublings were refused as 1023 nodes; each shared node now gets one temporary.
+        let (g, y) = doubling("x", 9);
+        assert_eq!(
+            lower_elementwise(&g, y, "k"),
+            Err(LowerError::ExpressionTooLarge { nodes: 1023 })
+        );
+        let mut expected = String::from("kernel k(x: f32[2], ");
+        for t in 0..8 {
+            expected += &format!("t{t}: f32[2], ");
+        }
+        expected += "out: f32[2])\n";
+        let mut previous = "x".to_string();
+        for target in (0..8).map(|t| format!("t{t}")).chain(["out".to_string()]) {
+            expected +=
+                &format!("for _i0 in 0..2:\n  {target}[_i0] = {previous}[_i0] + {previous}[_i0]\n");
+            previous = target;
+        }
+        assert_eq!(full_text(&g, y), expected);
+    }
+
+    #[test]
+    fn deep_doubling_is_linear_in_graph_nodes() {
+        // 2^61 - 1 tree nodes, 61 graph nodes: 59 temporaries and 60 nests of one add.
+        let (g, y) = doubling("x", 60);
+        let kernel = lower(&g, y, "k").unwrap();
+        assert_eq!(kernel.validate(), Ok(()));
+        assert_eq!(kernel.buffers.len(), 61);
+        assert_eq!(kernel.nests.len(), 60);
+    }
+
+    #[test]
+    fn shared_nodes_are_materialized_only_past_the_node_limit() {
+        // 8 doublings (511 nodes) under `negs` negations: the tree has 511 + negs nodes.
+        let graph = |negs: usize| {
+            let (mut g, mut y) = doubling("x", 8);
+            for _ in 0..negs {
+                y = g.unary(coffee_ten_ir::UnaryOp::Neg, y).unwrap();
+            }
+            (g, y)
+        };
+        let (g, y) = graph(MAX_EXPR_NODES - 511);
+        let at_limit = lower(&g, y, "k").unwrap();
+        assert_eq!(at_limit, lower_elementwise(&g, y, "k").unwrap());
+        assert_eq!(at_limit.nests.len(), 1);
+
+        let (g, y) = graph(MAX_EXPR_NODES - 510);
+        let past = lower(&g, y, "k").unwrap();
+        assert_eq!(past.validate(), Ok(()));
+        // The 7 shared doublings get temporaries; the last doubling is used once.
+        assert_eq!(past.nests.len(), 8);
+        assert_eq!(past.buffers.len(), 9);
+    }
+
+    #[test]
+    fn a_large_tree_without_sharing_is_still_refused() {
+        // After the shared doublings get temporaries, the nest of the output is the negation
+        // chain over the last doubling `t7 + t7` (used once): negs + 3 nodes.
+        let graph = |negs: usize| {
+            let (mut g, mut y) = doubling("x", 9);
+            for _ in 0..negs {
+                y = g.unary(coffee_ten_ir::UnaryOp::Neg, y).unwrap();
+            }
+            (g, y)
+        };
+        let (g, y) = graph(MAX_EXPR_NODES - 2);
+        assert_eq!(
+            lower(&g, y, "k"),
+            Err(LowerError::ExpressionTooLarge {
+                nodes: MAX_EXPR_NODES + 1
+            })
+        );
+        let (g, y) = graph(MAX_EXPR_NODES - 3);
+        assert_eq!(lower(&g, y, "k").unwrap().validate(), Ok(()));
+    }
+
+    #[test]
+    fn inputs_named_like_shared_temporaries_clash() {
+        // 9 doublings make temporaries t0 .. t7.
+        let (g, y) = doubling("t7", 9);
+        assert_eq!(
+            lower(&g, y, "k"),
+            Err(LowerError::NameClash("t7".to_string()))
+        );
+        let (g, y) = doubling("t8", 9);
+        assert_eq!(lower(&g, y, "k").unwrap().validate(), Ok(()));
+    }
+
+    #[test]
+    fn materialized_nodes_keep_operand_order_and_identity() {
+        // s = a - b and d = b - a are different nodes with the same operands; neither may
+        // stand in for the other, and neither subtraction may be swapped. u = s / d is shared.
+        // out = (u - (u max d)) after a chain that pushes the tree over the limit.
+        use coffee_ten_ir::BinaryOp::{Div, Max, Sub};
+        let mut g = Graph::new();
+        let a = g.input("a", shape(&[2])).unwrap();
+        let b = g.input("b", shape(&[2])).unwrap();
+        let s = g.binary(Sub, a, b).unwrap();
+        let d = g.binary(Sub, b, a).unwrap();
+        let mut u = g.binary(Div, s, d).unwrap();
+        for _ in 0..8 {
+            u = g.binary(Sub, u, u).unwrap();
+        }
+        let m = g.binary(Max, u, d).unwrap();
+        let out = g.binary(Sub, u, m).unwrap();
+        let text = full_text(&g, out);
+        let lines: Vec<&str> = text
+            .lines()
+            .skip(1)
+            .filter(|l| !l.starts_with("for "))
+            .collect();
+        // `s` is used once and stays inline; `d` and the chain of `u` are shared.
+        assert_eq!(
+            lines[..3],
+            [
+                "  t0[_i0] = b[_i0] - a[_i0]",
+                "  t1[_i0] = (a[_i0] - b[_i0]) / t0[_i0]",
+                "  t2[_i0] = t1[_i0] - t1[_i0]",
+            ]
+        );
+        assert_eq!(lines[9], "  t9[_i0] = t8[_i0] - t8[_i0]");
+        assert_eq!(lines[10], "  out[_i0] = t9[_i0] - max(t9[_i0], t0[_i0])");
+        assert_eq!(lines.len(), 11);
+    }
+
+    #[test]
+    fn matmul_operand_with_a_doubling_dag_lowers() {
+        // (A doubled 9 times) @ B: the operand's shared nodes get temporaries before it.
+        let mut g = Graph::new();
+        let mut a = g.input("A", shape(&[2, 3])).unwrap();
+        let b = g.input("B", shape(&[3, 2])).unwrap();
+        for _ in 0..9 {
+            a = g.binary(coffee_ten_ir::BinaryOp::Add, a, a).unwrap();
+        }
+        let prod = g.matmul(a, b).unwrap();
+        let kernel = lower(&g, prod, "k").unwrap();
+        assert_eq!(kernel.validate(), Ok(()));
+        // 8 shared temporaries, the operand temporary, then the matmul init and update.
+        assert_eq!(kernel.nests.len(), 11);
+        assert_eq!(kernel.buffers.len(), 2 + 9 + 1);
+        assert_eq!(kernel.buffers[10].name, "t8");
     }
 }
