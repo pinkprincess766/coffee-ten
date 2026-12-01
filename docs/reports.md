@@ -111,8 +111,9 @@ Intervals are conditional on the selected winners and supplied rounds; they do n
 ## Exit status
 
 `report` and `curve` exit 0 on success, 2 when the command line is wrong (the message ends
-with the usage), and 1 when the input is rejected (unreadable file, invalid record, protocol
-mismatch, or a value such as `--top 0` that parses but is refused by the analysis).
+with the usage; this includes `--top 0` and `--resamples 0`), and 1 when the input is
+rejected (unreadable file, invalid record, protocol mismatch). `bench/validate.py` follows
+the same rule: 2 without arguments, 1 for an unreadable or invalid log.
 
 ## Raw rounds: schema and errors
 

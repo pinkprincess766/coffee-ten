@@ -188,13 +188,20 @@ def validate_file(path):
     return count
 
 
+USAGE = "usage: python3 bench/validate.py <current-log.jsonl> [...]"
+
+
 def main(paths):
-    require(bool(paths), "usage: python3 bench/validate.py <current-log.jsonl> [...]")
+    require(bool(paths), USAGE)
     for path in paths:
         print(f"{path}: {validate_file(path)} valid current-schema records")
 
 
 if __name__ == "__main__":
+    if not sys.argv[1:]:
+        # A wrong command line exits 2, as in coffee-ten-bench; rejected data exits 1.
+        print(USAGE, file=sys.stderr)
+        sys.exit(2)
     try:
         main(sys.argv[1:])
     except (ValueError, OSError) as exc:

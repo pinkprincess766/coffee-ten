@@ -20,6 +20,11 @@ fn report_separates_command_line_errors_from_data_errors() {
         &["report", LOG, "--top"],
         &["report", LOG, "--bogus", "1"],
         &["report", "--compare", LOG, LOG, "--top", "1"],
+        &["report", LOG, "--top", "0"],
+        &["report", LOG, "--resamples", "0"],
+        &["report", "--compare", LOG, LOG, "--resamples", "0"],
+        // Checked before the file is read.
+        &["report", "/nonexistent/run.jsonl", "--top", "0"],
     ] {
         let (status, stderr) = code(args);
         assert_eq!(status, Some(2), "{args:?}: {stderr}");
@@ -37,7 +42,6 @@ fn report_separates_command_line_errors_from_data_errors() {
         &["report", "/nonexistent/run.jsonl"][..],
         &["report", bad],
         &["report", "--compare", LOG, bad],
-        &["report", LOG, "--resamples", "0"],
     ] {
         let (status, stderr) = code(args);
         assert_eq!(status, Some(1), "{args:?}: {stderr}");

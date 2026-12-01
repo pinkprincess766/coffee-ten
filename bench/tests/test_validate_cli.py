@@ -16,9 +16,9 @@ def run(*paths):
 
 
 class ValidateCliTests(unittest.TestCase):
-    def test_no_arguments_print_the_usage_and_fail(self):
+    def test_no_arguments_print_the_usage_and_exit_2(self):
         out = run()
-        self.assertEqual(out.returncode, 1)
+        self.assertEqual(out.returncode, 2)
         self.assertEqual(out.stdout, "")
         self.assertEqual(out.stderr, "usage: python3 bench/validate.py <current-log.jsonl> [...]\n")
 
