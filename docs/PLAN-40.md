@@ -61,9 +61,38 @@
 | P39 | [#238](https://github.com/pinkprincess766/coffee-ten/pull/238) | слит | CI: golden отчёта N20, отчёт перегенерирован |
 | P40 | [#233](https://github.com/pinkprincess766/coffee-ten/pull/233) | слит | CI: `compileall` и `bench/tests` |
 
+## После плана: #240–#258 (логическая точка 01.12.2026)
+
+После P1–P40 слиты ещё 19 PR: закрыт бэклог ниже (кроме двух намеренно открытых пунктов)
+и мелкие правки ошибок командной строки. На 01.12.2026 репозиторий в логической точке:
+открытых PR по плану нет, дальше — только по решению Никиты.
+
+| PR | Статус | Суть |
+| --- | --- | --- |
+| [#240](https://github.com/pinkprincess766/coffee-ten/pull/240) | слит | Документация: `rounds[].gflops` — конечное число, не `null` |
+| [#241](https://github.com/pinkprincess766/coffee-ten/pull/241) | слит | Статус P37/#239; намеренный `null` в `gflops` |
+| [#242](https://github.com/pinkprincess766/coffee-ten/pull/242) | слит | `model --peak`: число GFLOP/s или путь к peak-файлу |
+| [#243](https://github.com/pinkprincess766/coffee-ten/pull/243) | слит | `report`: формат хэшей и `harness_profile`, как в `validate.py` |
+| [#244](https://github.com/pinkprincess766/coffee-ten/pull/244) | слит | Манифест N20 обновлён под отчёт из #238; тест манифестов |
+| [#245](https://github.com/pinkprincess766/coffee-ten/pull/245) | слит | `space reduce`: ошибка называет флаг и значение |
+| [#246](https://github.com/pinkprincess766/coffee-ten/pull/246) | слит | Неизвестный последний флаг — «неизвестный», а не «нет значения» |
+| [#247](https://github.com/pinkprincess766/coffee-ten/pull/247) | слит | Тест: `curve --help` через бинарник |
+| [#248](https://github.com/pinkprincess766/coffee-ten/pull/248) | слит | Тест: ошибки аргументов харнесса называют флаг и значение |
+| [#249](https://github.com/pinkprincess766/coffee-ten/pull/249) | слит | Тест: конфликты режимов `search` называют флаги |
+| [#250](https://github.com/pinkprincess766/coffee-ten/pull/250) | слит | `validate.py`: невалидный UTF-8 с файлом и строкой |
+| [#251](https://github.com/pinkprincess766/coffee-ten/pull/251) | слит | Тест: коды возврата и сообщения `validate.py` |
+| [#252](https://github.com/pinkprincess766/coffee-ten/pull/252) | слит | `search`/`curve`: usage после неверного `--space` |
+| [#253](https://github.com/pinkprincess766/coffee-ten/pull/253) | слит | `report`: `--paired` без `--compare` |
+| [#254](https://github.com/pinkprincess766/coffee-ten/pull/254) | слит | `space`: неизвестный последний флаг |
+| [#255](https://github.com/pinkprincess766/coffee-ten/pull/255) | слит | `replay`: `unknown identity` называет недостающие поля ключа |
+| [#256](https://github.com/pinkprincess766/coffee-ten/pull/256) | слит | Код 2 для `report --top 0`, `--resamples 0` и `validate.py` без аргументов |
+| [#257](https://github.com/pinkprincess766/coffee-ten/pull/257) | слит | Кодоген: временные переменные для выражений глубже 200 скобок |
+| [#258](https://github.com/pinkprincess766/coffee-ten/pull/258) | слит | Lowering: общие узлы DAG за пределом `MAX_EXPR_NODES` — во временные буферы |
+
 ## Бэклог после плана (каждое — только с «ок» Никиты)
 
 Найдено при работе над планом, в 40 не входит; новых задач без согласования не берём.
+На 01.12.2026 открыты только два пункта, оба — протокол: `curve` вне Мака и граница дрейфа 5 %.
 
 - Валидатор (#214): формат `source_hash`/`space_hash` (16 строчных hex-цифр) и допустимые значения
   `harness_profile` — `report` проверяет только наличие и тип; касается ключа протокола N2.
@@ -74,14 +103,19 @@
   пропускают (#226). Варианты: временные переменные только выше ~200 уровней вложенности,
   чтобы C всех текущих ядер остался байт в байт; или `-fbracket-depth` — это смена флагов,
   то есть протокола.
+  Сделано ([#257](https://github.com/pinkprincess766/coffee-ten/pull/257)): значение глубже 200 скобок делится на `float`-временные
+  (каждая не глубже 200), C текущих ядер и golden не изменились, флаги те же.
 - CSE при lowering: `MAX_EXPR_NODES` считает узлы дерева, переиспользованное поддерево —
   при каждом использовании (`y + y` девять раз — 1023 узла при глубине 10, #226).
+  Сделано ([#258](https://github.com/pinkprincess766/coffee-ten/pull/258)): если дерево вложенного цикла больше `MAX_EXPR_NODES`, `lower`
+  кладёт каждый общий узел в свой временный буфер и проверяет предел для каждого цикла;
+  деревья в пределе опускаются как раньше. `lower_elementwise` такие DAG по-прежнему отклоняет.
 - `--peak` в `model` — число (GFLOP/s), а в `model compare` — путь к файлу с peak-строкой.
   Сделано ([#242](https://github.com/pinkprincess766/coffee-ten/pull/242)): `--help` и README это различают; ошибка на неверном виде значения
   называет ожидаемое (число GFLOP/s или путь к peak-файлу). Входы и коды возврата те же.
 - `curve` не может выполнить «каждая команда из README запускается» вне Мака: replay требует
   точного ключа машины/тулчейна/исходников (#236). Открыто (это протокол), но ошибка теперь
-  называет недостающие поля ключа: `unknown CPU/platform/compiler identity: machine, cpu, os`.
+  называет недостающие поля ключа ([#255](https://github.com/pinkprincess766/coffee-ten/pull/255)): `unknown CPU/platform/compiler identity: machine, cpu, os`.
 - `rounds[].gflops` = `null`: `report`/`replay` отклоняют (`expected finite number`, #235).
   Сделано ([#240](https://github.com/pinkprincess766/coffee-ten/pull/240)): README и схема
   требуют конечное положительное число; добавлен явный тест отказа `report` и `replay`
@@ -90,11 +124,14 @@
   такую запись отклоняют. Это намеренно: сломанный замер сообщается, а не проглатывается;
   оставляем как есть.
 - Граница дрейфа 5 % в плавающей точке: `1.0 → 1.05` помечается, `3.0 → 3.15` — нет
-  (#215). Смена порога или арифметики — изменение протокола.
+  (#215). Открыто: смена порога или арифметики — изменение протокола.
 - Манифест `bench/results/2026-11-07-n20-manifest.json` хранит SHA-256 и размер старого
   `…n256.report.md`; после слияния P39 (#238) запись устареет.
-  Сделано: запись обновлена под отчёт из #238 (2729 байт), остальные файлы не менялись;
+  Сделано ([#244](https://github.com/pinkprincess766/coffee-ten/pull/244)): запись обновлена под отчёт из #238 (2729 байт), остальные файлы не менялись;
   тест `bench/tests/test_results_manifest.py` сверяет каждый манифест с файлами.
+- Коды возврата: `report --top 0`, `report --resamples 0` и `validate.py` без аргументов
+  давали 1, хотя это ошибки командной строки. Сделано ([#256](https://github.com/pinkprincess766/coffee-ten/pull/256)): теперь 2 с usage;
+  ошибки данных — по-прежнему 1.
 
 ## Общие ограничения (для всех P)
 
