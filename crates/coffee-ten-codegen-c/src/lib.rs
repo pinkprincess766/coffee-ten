@@ -325,8 +325,9 @@ pub fn emit_c(kernel: &Kernel) -> Result<String, CodegenError> {
         out.push_str(MAX_HELPER);
     }
     out.push_str(&format!("void {}({params}) {{\n", kernel.name));
+    let temp_prefix = temp_prefix(kernel);
     for nest in &kernel.nests {
-        nest_c(&mut out, &kernel.buffers, nest);
+        nest_c(&mut out, &kernel.buffers, nest, &temp_prefix);
     }
     out.push_str("}\n");
     Ok(out)
@@ -549,7 +550,7 @@ fn indent(level: usize) -> String {
 /// vectorizes a loop of 16 anyway, and the hint is harmless there.
 const CLANG_EARLY_UNROLL_LIMIT: usize = 16;
 
-fn nest_c(out: &mut String, buffers: &[Buffer], nest: &LoopNest) {
+fn nest_c(out: &mut String, buffers: &[Buffer], nest: &LoopNest, temp_prefix: &str) {
     for (depth, l) in nest.loops.iter().enumerate() {
         // A vectorized loop is unrolled by vectorizing it at a width equal to its extent (a
         // power of two, see `apply`), so the whole loop is one vector iteration. `unroll(full)`
@@ -594,7 +595,19 @@ fn nest_c(out: &mut String, buffers: &[Buffer], nest: &LoopNest) {
         ));
     }
     let target = access_c(buffers, &nest.body.target);
-    let value = expr_c(buffers, &nest.body.value);
+    let mut value = expr_c(buffers, &nest.body.value);
+    if paren_depth(&value) > MAX_PAREN_DEPTH {
+        // Only here does the text differ from the one-expression form: every kernel whose
+        // value nests at most `MAX_PAREN_DEPTH` parentheses is printed exactly as before.
+        let mut temps = Vec::new();
+        value = hoisted_c(buffers, &nest.body.value, temp_prefix, &mut temps).0;
+        for (n, temp) in temps.iter().enumerate() {
+            out.push_str(&format!(
+                "{}float {temp_prefix}{n} = {temp};\n",
+                indent(depth + 1)
+            ));
+        }
+    }
     out.push_str(&format!("{}{target} = {value};\n", indent(depth + 1)));
     for depth in (0..depth).rev() {
         out.push_str(&format!("{}}}\n", indent(depth + 1)));
@@ -692,18 +705,152 @@ fn infix_c(buffers: &[Buffer], op: &str, a: &Expr, b: &Expr) -> String {
 /// An infix operand is parenthesized if it is itself an infix Add, Sub, Mul or Div.
 fn operand_c(buffers: &[Buffer], e: &Expr) -> String {
     let text = expr_c(buffers, e);
-    if matches!(
+    if is_infix(e) {
+        format!("({text})")
+    } else {
+        text
+    }
+}
+
+/// clang refuses parentheses nested deeper than 256 (`-fbracket-depth`, a compiler flag and
+/// so part of the protocol, left at its default). A value nested deeper than this is split
+/// into `float` temporaries, each nested at most this deep; 56 levels are left for the
+/// parentheses of the affine indices.
+const MAX_PAREN_DEPTH: usize = 200;
+
+/// The deepest nesting of `(` in `text`.
+fn paren_depth(text: &str) -> usize {
+    let (mut depth, mut max) = (0usize, 0usize);
+    for c in text.bytes() {
+        match c {
+            b'(' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
+/// A prefix that no kernel, buffer or loop name starts with: temporaries are `{prefix}0`,
+/// `{prefix}1`, ... `ct_t` unless a name starts with it, then `ct_t_`, `ct_t__`, ...
+fn temp_prefix(kernel: &Kernel) -> String {
+    let names: Vec<&str> = std::iter::once(kernel.name.as_str())
+        .chain(kernel.buffers.iter().map(|b| b.name.as_str()))
+        .chain(
+            kernel
+                .nests
+                .iter()
+                .flat_map(|n| n.loops.iter().map(|l| l.name.as_str())),
+        )
+        .collect();
+    let mut prefix = "ct_t".to_string();
+    while names.iter().any(|name| name.starts_with(&prefix)) {
+        prefix.push('_');
+    }
+    prefix
+}
+
+/// `expr_c` with the same tree, operands and operation order, but every subexpression that
+/// would push the nesting past `MAX_PAREN_DEPTH` is moved into a temporary: its text goes to
+/// `temps` (temporary `n` is `temps[n]`, after every temporary it uses) and its name takes its
+/// place. All values are C `float` and evaluated as `float` (`FLT_EVAL_METHOD` 0 on x86-64
+/// and AArch64), so storing one in a `float` changes no bit; the operations are pure, so
+/// computing a subexpression one statement earlier does not either.
+/// Returns the text and its parenthesis depth.
+fn hoisted_c(
+    buffers: &[Buffer],
+    e: &Expr,
+    prefix: &str,
+    temps: &mut Vec<String>,
+) -> (String, usize) {
+    match e {
+        Expr::Load(access) => {
+            let text = access_c(buffers, access);
+            let depth = paren_depth(&text);
+            (text, depth)
+        }
+        Expr::Const(_) => (expr_c(buffers, e), 0),
+        Expr::Unary(op, x) => {
+            let (x, depth) = hoisted_c(buffers, x, prefix, temps);
+            let (x, depth) = fit_one_more(x, depth, prefix, temps);
+            let text = match op {
+                UnaryOp::Neg => format!("-({x})"),
+                UnaryOp::Relu => format!("ct_relu({x})"),
+                UnaryOp::Exp => format!("expf({x})"),
+            };
+            (text, depth + 1)
+        }
+        Expr::Binary(BinaryOp::Max, a, b) => {
+            let (a, da) = hoisted_c(buffers, a, prefix, temps);
+            let (a, da) = fit_one_more(a, da, prefix, temps);
+            let (b, db) = hoisted_c(buffers, b, prefix, temps);
+            let (b, db) = fit_one_more(b, db, prefix, temps);
+            (format!("ct_max({a}, {b})"), da.max(db) + 1)
+        }
+        Expr::Binary(op, a, b) => {
+            let op = match op {
+                BinaryOp::Add => "+",
+                BinaryOp::Sub => "-",
+                BinaryOp::Mul => "*",
+                BinaryOp::Div => "/",
+                BinaryOp::Max => unreachable!("handled above"),
+            };
+            let (a, da) = hoisted_operand_c(buffers, a, prefix, temps);
+            let (b, db) = hoisted_operand_c(buffers, b, prefix, temps);
+            (format!("{a} {op} {b}"), da.max(db))
+        }
+    }
+}
+
+/// `operand_c` for `hoisted_c`: an infix operand is parenthesized unless it was hoisted.
+fn hoisted_operand_c(
+    buffers: &[Buffer],
+    e: &Expr,
+    prefix: &str,
+    temps: &mut Vec<String>,
+) -> (String, usize) {
+    let (text, depth) = hoisted_c(buffers, e, prefix, temps);
+    if !is_infix(e) {
+        (text, depth)
+    } else if depth < MAX_PAREN_DEPTH {
+        (format!("({text})"), depth + 1)
+    } else {
+        (hoist(text, prefix, temps), 0)
+    }
+}
+
+/// `text` as is if one more parenthesis level around it fits, else hoisted.
+fn fit_one_more(
+    text: String,
+    depth: usize,
+    prefix: &str,
+    temps: &mut Vec<String>,
+) -> (String, usize) {
+    if depth < MAX_PAREN_DEPTH {
+        (text, depth)
+    } else {
+        (hoist(text, prefix, temps), 0)
+    }
+}
+
+/// Moves `text` into the next temporary and returns its name.
+fn hoist(text: String, prefix: &str, temps: &mut Vec<String>) -> String {
+    temps.push(text);
+    format!("{prefix}{}", temps.len() - 1)
+}
+
+fn is_infix(e: &Expr) -> bool {
+    matches!(
         e,
         Expr::Binary(
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div,
             _,
             _
         )
-    ) {
-        format!("({text})")
-    } else {
-        text
-    }
+    )
 }
 
 #[cfg(test)]
@@ -1376,5 +1523,126 @@ mod tests {
     #[test]
     fn bias_relu_compiles_with_clang() {
         assert_clang_accepts("bias_relu", &emit_c(&bias_relu()).unwrap());
+    }
+
+    /// `Y[i] = -(-(... X[i] ...))` with `negs` negations.
+    fn neg_chain(negs: usize) -> Kernel {
+        let mut value = load(0, vec![var("i")]);
+        for _ in 0..negs {
+            value = un(UnaryOp::Neg, value);
+        }
+        kernel(
+            vec![buf("X", &[4]), buf("Y", &[4])],
+            vec![loop_nest(vec![lp("i", 4)], 1, vec![var("i")], value)],
+        )
+    }
+
+    fn nested(text: &str, open: &str, n: usize) -> String {
+        format!("{}{text}{}", open.repeat(n), ")".repeat(n))
+    }
+
+    fn assert_every_line_fits(source: &str) {
+        for line in source.lines() {
+            assert!(paren_depth(line) <= MAX_PAREN_DEPTH, "too deep: {line}");
+        }
+    }
+
+    #[test]
+    fn a_value_at_the_depth_limit_stays_one_expression() {
+        let c = emit_c(&neg_chain(MAX_PAREN_DEPTH)).unwrap();
+        assert_eq!(
+            c,
+            format!(
+                "void k(const float *X, float *restrict Y) {{\n    \
+                 for (long i = 0; i < 4; i++) {{\n        Y[i] = {};\n    }}\n}}\n",
+                nested("X[i]", "-(", MAX_PAREN_DEPTH)
+            )
+        );
+        assert_clang_accepts("neg_chain_200", &c);
+    }
+
+    #[test]
+    fn one_level_past_the_limit_moves_the_deepest_operand_into_a_temporary() {
+        let c = emit_c(&neg_chain(MAX_PAREN_DEPTH + 1)).unwrap();
+        assert_eq!(
+            c,
+            format!(
+                "void k(const float *X, float *restrict Y) {{\n    \
+                 for (long i = 0; i < 4; i++) {{\n        float ct_t0 = {};\n        \
+                 Y[i] = -(ct_t0);\n    }}\n}}\n",
+                nested("X[i]", "-(", MAX_PAREN_DEPTH)
+            )
+        );
+        assert_clang_accepts("neg_chain_201", &c);
+    }
+
+    #[test]
+    fn a_999_level_chain_is_split_every_200_levels_and_compiles() {
+        let c = emit_c(&neg_chain(999)).unwrap();
+        assert_every_line_fits(&c);
+        // 999 = 4 * 200 + 199: four full temporaries, the rest in the store.
+        for n in 0..4 {
+            assert!(c.contains(&format!("        float ct_t{n} = ")), "{n}");
+        }
+        assert!(!c.contains("ct_t4"));
+        assert!(c.contains(&format!("        Y[i] = {};\n", nested("ct_t3", "-(", 199))));
+        assert_clang_accepts("neg_chain_999", &c);
+    }
+
+    /// 400 levels of every op but `exp`, with the deep side on the left and on the right.
+    fn mixed_chain(levels: usize) -> Kernel {
+        let x = || load(0, vec![var("i")]);
+        let mut value = x();
+        for level in 0..levels {
+            value = match level % 7 {
+                0 => un(UnaryOp::Neg, value),
+                1 => bin(BinaryOp::Add, value, x()),
+                2 => bin(BinaryOp::Sub, x(), value),
+                3 => bin(BinaryOp::Mul, Expr::Const(0.75), value),
+                4 => bin(BinaryOp::Div, value, Expr::Const(1.25)),
+                5 => bin(BinaryOp::Max, x(), value),
+                _ => un(UnaryOp::Relu, value),
+            };
+        }
+        kernel(
+            vec![buf("X", &[4]), buf("Y", &[4])],
+            vec![loop_nest(vec![lp("i", 4)], 1, vec![var("i")], value)],
+        )
+    }
+
+    #[test]
+    fn a_deep_mixed_expression_compiles_with_temporaries() {
+        let k = mixed_chain(400);
+        let flat = expr_c(&k.buffers, &k.nests[0].body.value);
+        assert!(
+            paren_depth(&flat) > 256,
+            "the one-expression form is too deep"
+        );
+        let c = emit_c(&k).unwrap();
+        assert!(c.contains("float ct_t0 = "));
+        assert_every_line_fits(&c);
+        assert_clang_accepts("mixed_chain_400", &c);
+    }
+
+    #[test]
+    fn temporaries_take_a_prefix_no_name_starts_with() {
+        let mut value = load(0, vec![var("ct_t_")]);
+        for _ in 0..450 {
+            value = un(UnaryOp::Neg, value);
+        }
+        let k = kernel(
+            vec![buf("ct_t0", &[4]), buf("Y", &[4])],
+            vec![loop_nest(
+                vec![lp("ct_t_", 4)],
+                1,
+                vec![var("ct_t_")],
+                value,
+            )],
+        );
+        let c = emit_c(&k).unwrap();
+        assert!(c.contains("float ct_t__0 = "));
+        assert!(c.contains("float ct_t__1 = "));
+        assert!(!c.contains("float ct_t0 ") && !c.contains("float ct_t_0 "));
+        assert_clang_accepts("prefixed_temps", &c);
     }
 }

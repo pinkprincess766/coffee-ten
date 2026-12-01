@@ -5,9 +5,10 @@ reused subtrees add nothing. Level 1000 (MAX_DEPTH) builds and runs, 1001 is a V
 at op time. Size: a shape is allowed while its float32 bytes fit in isize::MAX; one more
 element, or a product that overflows usize, is a ValueError. Empty shapes are always allowed.
 Lowering (loop_ir, compile) adds its own limit of 1000 tree nodes, where constants count and
-a reused subtree counts at every use. compile() is further bounded by clang's bracket depth
-(256), which a deep chain of nested C expressions reaches first. The limits themselves are
-unchanged; these tests only pin where they apply.
+a reused subtree counts at every use. clang's bracket depth (256) is not a limit: the C
+backend moves subexpressions nested deeper than 200 parentheses into temporaries, so every
+expression lowering accepts also compiles. The limits themselves are unchanged; these tests
+only pin where they apply.
 """
 import struct
 
@@ -95,12 +96,14 @@ def test_a_level_1000_expression_runs_and_lowers(tmp_path):
     y = negations(1000)
     assert ct.loop_ir(y)
     assert ct.run(y, x=data).tobytes() == (-data).tobytes()  # 999 negations
-    # compile() is not tried at level 1000: the C has one parenthesis level per negation,
-    # and clang refuses more than 256 (-fbracket-depth). A level-200 chain compiles and
-    # matches the interpreter bit for bit.
-    y = negations(200)
-    kernel = ct.compile(y, cache_dir=tmp_path)
-    assert kernel(x=data).tobytes() == ct.run(y, x=data).tobytes() == (-data).tobytes()
+    # compile(): the C has one parenthesis level per negation and clang refuses more than
+    # 256 (-fbracket-depth), so past 200 levels the backend splits the expression into
+    # temporaries. Level 200 (199 negations, one expression) and level 1000 both compile and
+    # match the interpreter bit for bit.
+    for level in (200, 1000):
+        y = negations(level)
+        kernel = ct.compile(y, cache_dir=tmp_path)
+        assert kernel(x=data).tobytes() == ct.run(y, x=data).tobytes() == (-data).tobytes()
 
 
 def test_lowering_counts_tree_nodes_not_depth(tmp_path):
