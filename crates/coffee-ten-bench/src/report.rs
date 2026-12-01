@@ -618,6 +618,14 @@ pub fn command(args: impl IntoIterator<Item = String>) -> Result<String, BenchEr
             _ => return Err(error(format!("unknown argument {flag}\n{USAGE}"))),
         }
     }
+    // Zero parses as a number but is never a valid value: a command-line error (exit 2),
+    // checked before any file is read.
+    if top == 0 {
+        return Err(error(format!("--top must be positive\n{USAGE}")));
+    }
+    if bootstrap.resamples == 0 {
+        return Err(error(format!("--resamples must be positive\n{USAGE}")));
+    }
     let text = std::fs::read_to_string(&path).map_err(|e| error(format!("{path}: {e}")))?;
     if let Some(other) = other {
         let other_text =

@@ -38,15 +38,25 @@ fn valid_values_and_other_errors_are_unchanged() {
         )
         .is_ok()
     );
-    // Zero parses; the semantic checks still reject it with their own messages.
-    assert_eq!(
-        error(&[PATH, "--top", "0"]),
-        "report: --top must be positive"
-    );
-    assert_eq!(
-        error(&[PATH, "--resamples", "0"]),
-        "report: bootstrap resamples must be positive"
-    );
+    // Zero parses but is refused as a command-line error, with the usage.
+    for (args, message) in [
+        (
+            &[PATH, "--top", "0"][..],
+            "report: --top must be positive\n",
+        ),
+        (
+            &[PATH, "--resamples", "0"],
+            "report: --resamples must be positive\n",
+        ),
+        (
+            &["--compare", PATH, PATH, "--resamples", "0"],
+            "report: --resamples must be positive\n",
+        ),
+    ] {
+        let err = error(args);
+        assert!(err.starts_with(message), "{args:?}: {err}");
+        assert!(err.ends_with(report::USAGE), "{err}");
+    }
     assert!(error(&[PATH, "--top"]).starts_with("report: --top needs a value\n"));
     assert!(
         error(&["--compare", PATH, PATH, "--top", "1"])
