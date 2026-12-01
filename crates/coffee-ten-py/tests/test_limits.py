@@ -113,16 +113,26 @@ def test_lowering_counts_tree_nodes_not_depth(tmp_path):
         ct.loop_ir(chain(1000))
     with pytest.raises(ValueError, match=message):
         ct.compile(chain(1000), cache_dir=tmp_path)
-    # A reused subtree is one level for the depth limit but is counted at every use by
-    # lowering: doubling 8 times is 511 nodes, 9 times 1023, at only level 10.
+
+
+def test_lowering_materializes_reused_subtrees_past_the_node_limit(tmp_path):
+    # A reused subtree is one level for the depth limit. As a tree, doubling 8 times is
+    # 511 nodes and 9 times 1023; past the limit lowering stores each shared doubling in a
+    # temporary instead of refusing, so the node count no longer grows with the uses.
+    data = np.array([1.0, -3.0], np.float32)
     y = ct.input("x", (2,))
     for _ in range(8):
         y = y + y
-    assert ct.loop_ir(y)
-    with pytest.raises(ValueError, match="^expression has 1023 nodes, limit 1000$"):
-        ct.loop_ir(y + y)
-    data = np.array([1.0, -3.0], np.float32)
-    assert ct.run(y + y, x=data).tobytes() == (data * np.float32(512)).tobytes()
+    assert "t0" not in ct.loop_ir(y)
+    for times in (9, 40):
+        y = ct.input("x", (2,))
+        for _ in range(times):
+            y = y + y
+        ir = ct.loop_ir(y)
+        assert ir.count("for ") == times
+        kernel = ct.compile(y, cache_dir=tmp_path)
+        expected = (data * np.float32(2.0**times)).tobytes()
+        assert kernel(x=data).tobytes() == ct.run(y, x=data).tobytes() == expected
 
 
 def test_input_size_boundary():

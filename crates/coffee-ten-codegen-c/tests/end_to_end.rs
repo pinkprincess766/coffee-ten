@@ -498,3 +498,55 @@ fn matmul_test_mode_has_separate_multiply_and_add() {
         );
     }
 }
+
+#[test]
+fn doubling_dag_past_the_node_limit_matches_the_interpreter_bit_for_bit() {
+    // `y = y + y` 9 times was 1023 tree nodes and refused; 40 times is 2^41 - 1. Lowering
+    // gives each shared doubling a temporary, and the result is exactly `X * 2^times`.
+    for times in [9, 40] {
+        let mut g = Graph::new();
+        let mut y = g.input("X", shape(&[1000])).unwrap();
+        for _ in 0..times {
+            y = g.binary(BinaryOp::Add, y, y).unwrap();
+        }
+        let kernel = lower(&g, y, "k").unwrap();
+        assert_eq!(kernel.nests.len(), times);
+        let result = check_against_reference(&format!("doubling_{times}"), &g, y, &["X"]);
+        let scale = 2f32.powi(times as i32);
+        for (got, x) in result.iter().zip(x_data()) {
+            assert_eq!(got.to_bits(), (x * scale).to_bits());
+        }
+    }
+}
+
+#[test]
+fn rounding_dag_past_the_node_limit_matches_the_interpreter_bit_for_bit() {
+    // Every op rounds and none may be reassociated: v = A / D (broadcast), w = (w - v) * w
+    // chained until the tree is far over the limit, then relu(w @ B + bias). Shared nodes
+    // get temporaries of their own shape; the matmul operand gets its own as before.
+    let mut g = Graph::new();
+    let a = g.input("A", shape(&[4, 3])).unwrap();
+    let d = g.input("D", shape(&[3])).unwrap();
+    let b = g.input("B", shape(&[3, 2])).unwrap();
+    let bias = g.input("bias", shape(&[2])).unwrap();
+    let third = g.constant(1.0 / 3.0);
+    let v = g.binary(BinaryOp::Div, a, d).unwrap();
+    let mut w = g.binary(BinaryOp::Add, v, a).unwrap();
+    for step in 0..12 {
+        let diff = g.binary(BinaryOp::Sub, w, v).unwrap();
+        let scaled = g.binary(BinaryOp::Mul, diff, third).unwrap();
+        w = if step % 2 == 0 {
+            g.binary(BinaryOp::Add, scaled, w).unwrap()
+        } else {
+            g.binary(BinaryOp::Max, w, scaled).unwrap()
+        };
+    }
+    let prod = g.matmul(w, b).unwrap();
+    let shifted = g.binary(BinaryOp::Add, prod, bias).unwrap();
+    let out = g.binary(BinaryOp::Add, shifted, shifted).unwrap();
+    let out = g.unary(UnaryOp::Relu, out).unwrap();
+    let kernel = lower(&g, out, "k").unwrap();
+    assert!(kernel.buffers.iter().any(|buffer| buffer.name == "t12"));
+    let result = check_against_reference("rounding_dag", &g, out, &["A", "D", "B", "bias"]);
+    assert!(result.iter().any(|&x| x > 0.0), "{result:?}");
+}
