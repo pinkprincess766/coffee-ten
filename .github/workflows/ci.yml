@@ -116,3 +116,43 @@ jobs:
           assert len(records) == 9 and records[0]["kind"] == "peak"
           assert all(r["n"] == 64 and r["quick"] is True for r in records[1:])
           EOF
+
+  formal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install elan
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.elan
+            formal/.lake
+          key: lean-${{ hashFiles('formal/lean-toolchain', 'formal/lakefile.toml') }}
+          restore-keys: lean-
+      - name: Install the pinned Lean toolchain
+        working-directory: formal
+        run: elan toolchain install $(cat lean-toolchain)
+      - name: lake build
+        working-directory: formal
+        run: lake build
+      - name: Reject sorry, admit, and custom axioms
+        run: |
+          if grep -RInE --include='*.lean' '\b(sorry|admit|axiom)\b' formal; then
+            echo "formal/ must not contain sorry, admit, or axiom"
+            exit 1
+          fi
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            formal/conformance/target
+          key: cargo-ubuntu-latest-formal-${{ hashFiles('formal/conformance/Cargo.toml', 'rust-toolchain.toml') }}
+          restore-keys: cargo-ubuntu-latest-formal-
+      - name: Differential check against the real interpreter, lowerer, and C emitter
+        run: python3 formal/conformance/check.py

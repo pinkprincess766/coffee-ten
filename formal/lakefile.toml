@@ -1,0 +1,9 @@
+name = "coffeeTenFormal"
+defaultTargets = ["CoffeeTen", "coffee_eval"]
+
+[[lean_lib]]
+name = "CoffeeTen"
+
+[[lean_exe]]
+name = "coffee_eval"
+root = "Main"

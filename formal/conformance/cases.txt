@@ -1,0 +1,263 @@
+# Deterministic conformance cases for the Lean model vs coffee-ten.
+# Values are integers exactly representable in f32. Cases avoid div and exp.
+
+case add
+input x
+input y
+binary add 0 1
+output 2
+env 0 3
+env 1 4
+end
+
+case share_small
+input x
+binary add 0 0
+binary add 1 1
+output 2
+env 0 5
+end
+
+case mixed
+input x
+input y
+unary neg 0
+binary sub 1 2
+binary mul 3 0
+unary relu 4
+binary max 5 1
+output 6
+env 0 -2
+env 1 7
+end
+
+case const_chain
+input x
+const 3
+binary add 0 1
+unary relu 2
+output 3
+env 0 -1
+end
+
+case doubling9
+input x
+binary add 0 0
+binary add 1 1
+binary add 2 2
+binary add 3 3
+binary add 4 4
+binary add 5 5
+binary add 6 6
+binary add 7 7
+binary add 8 8
+output 9
+env 0 1
+end
+
+case deep_neg
+input x
+unary neg 0
+unary neg 1
+unary neg 2
+unary neg 3
+unary neg 4
+unary neg 5
+unary neg 6
+unary neg 7
+unary neg 8
+unary neg 9
+unary neg 10
+unary neg 11
+unary neg 12
+unary neg 13
+unary neg 14
+unary neg 15
+unary neg 16
+unary neg 17
+unary neg 18
+unary neg 19
+unary neg 20
+unary neg 21
+unary neg 22
+unary neg 23
+unary neg 24
+unary neg 25
+unary neg 26
+unary neg 27
+unary neg 28
+unary neg 29
+unary neg 30
+unary neg 31
+unary neg 32
+unary neg 33
+unary neg 34
+unary neg 35
+unary neg 36
+unary neg 37
+unary neg 38
+unary neg 39
+unary neg 40
+unary neg 41
+unary neg 42
+unary neg 43
+unary neg 44
+unary neg 45
+unary neg 46
+unary neg 47
+unary neg 48
+unary neg 49
+unary neg 50
+unary neg 51
+unary neg 52
+unary neg 53
+unary neg 54
+unary neg 55
+unary neg 56
+unary neg 57
+unary neg 58
+unary neg 59
+unary neg 60
+unary neg 61
+unary neg 62
+unary neg 63
+unary neg 64
+unary neg 65
+unary neg 66
+unary neg 67
+unary neg 68
+unary neg 69
+unary neg 70
+unary neg 71
+unary neg 72
+unary neg 73
+unary neg 74
+unary neg 75
+unary neg 76
+unary neg 77
+unary neg 78
+unary neg 79
+unary neg 80
+unary neg 81
+unary neg 82
+unary neg 83
+unary neg 84
+unary neg 85
+unary neg 86
+unary neg 87
+unary neg 88
+unary neg 89
+unary neg 90
+unary neg 91
+unary neg 92
+unary neg 93
+unary neg 94
+unary neg 95
+unary neg 96
+unary neg 97
+unary neg 98
+unary neg 99
+unary neg 100
+unary neg 101
+unary neg 102
+unary neg 103
+unary neg 104
+unary neg 105
+unary neg 106
+unary neg 107
+unary neg 108
+unary neg 109
+unary neg 110
+unary neg 111
+unary neg 112
+unary neg 113
+unary neg 114
+unary neg 115
+unary neg 116
+unary neg 117
+unary neg 118
+unary neg 119
+unary neg 120
+unary neg 121
+unary neg 122
+unary neg 123
+unary neg 124
+unary neg 125
+unary neg 126
+unary neg 127
+unary neg 128
+unary neg 129
+unary neg 130
+unary neg 131
+unary neg 132
+unary neg 133
+unary neg 134
+unary neg 135
+unary neg 136
+unary neg 137
+unary neg 138
+unary neg 139
+unary neg 140
+unary neg 141
+unary neg 142
+unary neg 143
+unary neg 144
+unary neg 145
+unary neg 146
+unary neg 147
+unary neg 148
+unary neg 149
+unary neg 150
+unary neg 151
+unary neg 152
+unary neg 153
+unary neg 154
+unary neg 155
+unary neg 156
+unary neg 157
+unary neg 158
+unary neg 159
+unary neg 160
+unary neg 161
+unary neg 162
+unary neg 163
+unary neg 164
+unary neg 165
+unary neg 166
+unary neg 167
+unary neg 168
+unary neg 169
+unary neg 170
+unary neg 171
+unary neg 172
+unary neg 173
+unary neg 174
+unary neg 175
+unary neg 176
+unary neg 177
+unary neg 178
+unary neg 179
+unary neg 180
+unary neg 181
+unary neg 182
+unary neg 183
+unary neg 184
+unary neg 185
+unary neg 186
+unary neg 187
+unary neg 188
+unary neg 189
+unary neg 190
+unary neg 191
+unary neg 192
+unary neg 193
+unary neg 194
+unary neg 195
+unary neg 196
+unary neg 197
+unary neg 198
+unary neg 199
+unary neg 200
+output 201
+env 0 3
+end

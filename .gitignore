@@ -2,3 +2,6 @@
 __pycache__/
 .pytest_cache/
 bench/results/quick-*
+formal/.lake
+formal/conformance/__pycache__/
+formal/conformance/target
