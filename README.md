@@ -5,6 +5,9 @@
 A tiny tensor compiler, and a test of whether an analytic cost model can replace most of a
 random schedule search.
 
+Expression CSE and ANF lowering preserve the computed value in a Lean 4 model of the
+scalar elementwise fragment; [the proofs and their scope](#5-formal-verification).
+
 ## Abstract
 
 coffee-ten compiles a small Python tensor graph through a graph IR and a loop IR with a
@@ -37,8 +40,10 @@ holds a schedule within 90% of the best of 1000 random measurements.
 
 Contributions: a compiler whose kernels match a reference interpreter bit for bit when a
 schedule keeps the order of sums, and within a derived error bound [14] otherwise
-([§2.1](#21-compiler)); an analytic cost model ([§2.3](#23-cost-model)); and four
-recorded runs of hypothesis A with the raw data committed ([§3](#3-results)).
+([§2.1](#21-compiler)); an analytic cost model ([§2.3](#23-cost-model)); four
+recorded runs of hypothesis A with the raw data committed ([§3](#3-results)); and Lean 4
+proofs that expression CSE and ANF lowering preserve the computed value in a model of the
+scalar elementwise fragment ([§5](#5-formal-verification)).
 
 ## 2. Method
 
@@ -242,6 +247,54 @@ Compiler limitations:
 Competing with BLAS, TVM, XLA or Inductor; training and autograd; sparse tensors;
 dynamic shapes; convolutions and attention; types other than `f32`; a custom
 language; ONNX or torch.fx import; MLIR and LLVM; threads and GPU in the MVP.
+
+## 5. Formal verification
+
+[`formal/`](formal/) models expression CSE in `lower` and ANF lowering of an expression to
+temporaries, and proves that those passes preserve the computed value. The proofs are
+machine-checked. Mapping to the Rust sources and further notes:
+[docs/formal-verification.md](docs/formal-verification.md).
+
+The main theorems, in namespace `CoffeeTen`:
+
+- `expand_preserves_semantics`: expanding a well-formed elementwise DAG to a tree preserves
+  the value.
+- `cse_preserves_semantics`: if the model's `cse` succeeds, evaluating the resulting program
+  equals evaluating the original graph.
+- `lower_preserves_semantics`: ANF lowering of an expression preserves its value.
+- `pipeline_preserves_semantics`: CSE followed by ANF lowering of every store and of the
+  result preserves the graph value.
+
+The `.lean` files under `formal/` contain no `sorry`, `admit`, or custom `axiom`.
+`#print axioms` on the four theorems reports only Lean's standard axioms `propext`,
+`Classical.choice`, and `Quot.sound`. The `formal` CI job runs `lake build`, fails if
+`grep` finds any of those tokens in a `.lean` file under `formal/`, and runs the
+differential check.
+
+`formal/conformance/check.py` runs the Rust interpreter, `lower`, and `emit_c` on the six
+fixed cases in `formal/conformance/cases.txt` and compares values, lowered nests, and C
+temporary counts with the Lean executable `coffee_eval`.
+
+Reproduce from the repository root. Needs Lean 4.37.1 (the pin in `formal/lean-toolchain`;
+`elan` installs it) and the Rust toolchain from `rust-toolchain.toml`. Run the commands in
+order; a `grep` match is a failure:
+
+```sh
+cd formal
+lake build
+python3 conformance/check.py
+cd ..
+grep -RInE --include='*.lean' '\b(sorry|admit|axiom)\b' formal
+```
+
+Scope: the proofs are about a Lean 4 model of the scalar elementwise fragment (loads,
+constants, and the unary and binary operators of that fragment, at one point of an
+elementwise computation). They are not a verification of the compiler as a whole. The
+proved lowering is ANF-style (`lowerANF`). The C backend keeps an expression when its
+parenthesis depth is at most 200 and otherwise hoists; the differential check compares the
+temporary count of that hoist with `emit_c`. Correspondence between the Lean definitions
+and the Rust interpreter, `lower`, and `emit_c` is tested on the committed cases, not
+proved. Out of scope: matmul, reductions, schedules, and clang.
 
 ## References
 
