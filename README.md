@@ -5,8 +5,8 @@
 A tiny tensor compiler, and a test of whether an analytic cost model can replace most of a
 random schedule search.
 
-Lean 4 proofs that a model of expression CSE and ANF lowering preserves values, and the
-scope of those proofs: [§5](#5-formal-verification).
+Expression CSE and ANF lowering preserve the computed value in a Lean 4 model of the
+scalar elementwise fragment; [the proofs and their scope](#5-formal-verification).
 
 ## Abstract
 
@@ -42,8 +42,8 @@ Contributions: a compiler whose kernels match a reference interpreter bit for bi
 schedule keeps the order of sums, and within a derived error bound [14] otherwise
 ([§2.1](#21-compiler)); an analytic cost model ([§2.3](#23-cost-model)); four
 recorded runs of hypothesis A with the raw data committed ([§3](#3-results)); and Lean 4
-proofs that a model of expression CSE and ANF lowering preserves values
-([§5](#5-formal-verification)).
+proofs that expression CSE and ANF lowering preserve the computed value in a model of the
+scalar elementwise fragment ([§5](#5-formal-verification)).
 
 ## 2. Method
 
@@ -250,10 +250,9 @@ language; ONNX or torch.fx import; MLIR and LLVM; threads and GPU in the MVP.
 
 ## 5. Formal verification
 
-[`formal/`](formal/) is a Lean 4 model of the scalar elementwise fragment: expression CSE
-in `lower` and ANF lowering of an expression to temporaries. The proofs are machine-checked.
-They cover that model. They are not a verification of the compiler as a whole. Details, the
-mapping to the Rust sources, and the remaining gaps:
+[`formal/`](formal/) models expression CSE in `lower` and ANF lowering of an expression to
+temporaries, and proves that those passes preserve the computed value. The proofs are
+machine-checked. Mapping to the Rust sources and further notes:
 [docs/formal-verification.md](docs/formal-verification.md).
 
 The main theorems, in namespace `CoffeeTen`:
@@ -272,33 +271,30 @@ The `.lean` files under `formal/` contain no `sorry`, `admit`, or custom `axiom`
 `grep` finds any of those tokens in a `.lean` file under `formal/`, and runs the
 differential check.
 
-The correspondence between the Lean definitions and the Rust interpreter, `lower`, and
-`emit_c` is tested, not proved. `formal/conformance/check.py` runs those three on the six
+`formal/conformance/check.py` runs the Rust interpreter, `lower`, and `emit_c` on the six
 fixed cases in `formal/conformance/cases.txt` and compares values, lowered nests, and C
 temporary counts with the Lean executable `coffee_eval`.
 
 Reproduce from the repository root. Needs Lean 4.37.1 (the pin in `formal/lean-toolchain`;
-`elan` installs it) and the Rust toolchain from `rust-toolchain.toml`:
+`elan` installs it) and the Rust toolchain from `rust-toolchain.toml`. Run the commands in
+order; a `grep` match is a failure:
 
 ```sh
 cd formal
 lake build
 python3 conformance/check.py
-```
-
-The same `grep` CI uses; a match is a failure:
-
-```sh
+cd ..
 grep -RInE --include='*.lean' '\b(sorry|admit|axiom)\b' formal
 ```
 
-Scope: the proofs cover a model of the scalar elementwise fragment (loads, constants, and
-the unary and binary operators of that fragment, at one point of an elementwise
-computation). The proved lowering is ANF-style (`lowerANF`). The C backend keeps an
-expression when its parenthesis depth is at most 200 and otherwise hoists; the differential
-check compares the temporary count of that hoist with `emit_c`. Correspondence with the
-Rust code is tested on the committed cases. Out of scope: matmul, reductions, schedules,
-and clang.
+Scope: the proofs are about a Lean 4 model of the scalar elementwise fragment (loads,
+constants, and the unary and binary operators of that fragment, at one point of an
+elementwise computation). They are not a verification of the compiler as a whole. The
+proved lowering is ANF-style (`lowerANF`). The C backend keeps an expression when its
+parenthesis depth is at most 200 and otherwise hoists; the differential check compares the
+temporary count of that hoist with `emit_c`. Correspondence between the Lean definitions
+and the Rust interpreter, `lower`, and `emit_c` is tested on the committed cases, not
+proved. Out of scope: matmul, reductions, schedules, and clang.
 
 ## References
 
