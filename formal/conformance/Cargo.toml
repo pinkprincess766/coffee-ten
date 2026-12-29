@@ -1,0 +1,17 @@
+[package]
+name = "coffee-ten-formal-dump"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+coffee-ten-ir = { path = "../../crates/coffee-ten-ir" }
+coffee-ten-loop = { path = "../../crates/coffee-ten-loop" }
+coffee-ten-interp = { path = "../../crates/coffee-ten-interp" }
+coffee-ten-codegen-c = { path = "../../crates/coffee-ten-codegen-c" }
+
+[[bin]]
+name = "dump"
+path = "dump.rs"
